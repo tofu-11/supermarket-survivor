@@ -119,15 +119,35 @@ export function drawPeso(tier: number, g: Ctx): void {
 export function drawBullet(g: Ctx) { R(g, '#ffe27a', 0, 0, 4, 2); R(g, '#fff', 3, 0, 1, 2); }
 export function drawPellet(g: Ctx) { R(g, '#ffb347', 0, 0, 3, 3); R(g, '#fff3', 0, 0, 1, 1); }
 export function drawBaton(g: Ctx) { R(g, '#222', 0, 1, 14, 3); R(g, '#555', 1, 1, 11, 1); R(g, '#111', 0, 0, 4, 5); }
-export function drawFloorTile(g: Ctx) { // 32x32 supermarket floor (2x2 checker w/ grout)
-  R(g, '#d8d2c0', 0, 0, 32, 32); R(g, '#c9c3b0', 0, 0, 16, 16); R(g, '#c9c3b0', 16, 16, 16, 16);
-  R(g, '#b2ac98', 0, 0, 32, 1); R(g, '#b2ac98', 0, 0, 1, 32); R(g, '#b2ac98', 0, 16, 32, 1); R(g, '#b2ac98', 16, 0, 1, 32);
-  R(g, '#e6e1d0', 3, 3, 2, 1); R(g, '#e6e1d0', 22, 24, 2, 1);
+export function drawFloorTile(g: Ctx) { // dark 32x32 floor (2x2 checker w/ grout)
+  R(g, '#2a3040', 0, 0, 32, 32); R(g, '#242a38', 0, 0, 16, 16); R(g, '#242a38', 16, 16, 16, 16);
+  R(g, '#171b26', 0, 0, 32, 1); R(g, '#171b26', 0, 0, 1, 32); R(g, '#171b26', 0, 16, 32, 1); R(g, '#171b26', 16, 0, 1, 32);
+  R(g, '#343c50', 3, 3, 2, 1); R(g, '#343c50', 22, 24, 2, 1);
 }
-export function drawShelf(g: Ctx) { // decorative shelf 48x16 (floor dressing)
-  R(g, '#7a5230', 0, 0, 48, 16); R(g, '#5a3a20', 0, 14, 48, 2); R(g, '#a5733f', 0, 0, 48, 2);
-  const cols = ['#c0392b', '#3b82d6', '#f6c445', '#2f9e44', '#e8872e', '#8e44ad'];
-  for (let i = 0; i < 8; i++) { R(g, cols[i % 6], 2 + i * 6, 3, 4, 6); R(g, '#fff4', 2 + i * 6, 3, 1, 6); }
-  R(g, '#5a3a20', 0, 10, 48, 1);
+export function drawShelf(g: Ctx) { // decorative shelf 48x16, dimmed
+  R(g, '#4a3422', 0, 0, 48, 16); R(g, '#33231a', 0, 14, 48, 2); R(g, '#5f4530', 0, 0, 48, 2);
+  const cols = ['#8a3a30', '#2f5f98', '#a88a30', '#2a7a3c', '#a8662a', '#6a3a80'];
+  for (let i = 0; i < 8; i++) { R(g, cols[i % 6], 2 + i * 6, 3, 4, 6); R(g, '#ffffff22', 2 + i * 6, 3, 1, 6); }
+  R(g, '#33231a', 0, 10, 48, 1);
   for (let i = 0; i < 8; i++) R(g, cols[(i + 3) % 6], 2 + i * 6, 11, 4, 3);
+}
+export function drawExitSign(g: Ctx) { // 24x10 neon green EXIT sign
+  R(g, '#0b2a14', 0, 0, 24, 10); R(g, '#39ff6a', 0, 0, 24, 1); R(g, '#39ff6a', 0, 9, 24, 1); R(g, '#39ff6a', 0, 0, 1, 10); R(g, '#39ff6a', 23, 0, 1, 10);
+  const L = (x: number, rows: string[]) => rows.forEach((r, y) => [...r].forEach((c, i) => { if (c === '#') R(g, '#8dffac', x + i, 2 + y, 1, 1); }));
+  L(3, ['###', '#..', '##.', '#..', '###']); L(8, ['#.#', '#.#', '.#.', '#.#', '#.#']); L(13, ['###', '.#.', '.#.', '.#.', '###']); L(18, ['###', '.#.', '.#.', '.#.', '.#.']);
+}
+export function drawHeart(g: Ctx) { // 12x11 first-aid heart pickup
+  const rows = ['.####..####.', '#hhhh##rrrr#', '#hrrrrrrrrr#', '#rrrrrrrrrr#', '.#rrrrrrrr#.', '..#rrrrrr#..', '...#rrrr#...', '....#rr#....', '.....##.....'];
+  rows.forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') R(g, '#fff', x, y, 1, 1); else if (c === 'r') R(g, '#e5304a', x, y, 1, 1); else if (c === 'h') R(g, '#ff8a9a', x, y, 1, 1); }));
+  R(g, '#fff', 5, 3, 2, 4); R(g, '#fff', 4, 4, 4, 2);
+}
+export function drawGlow(g: Ctx, size: number, rgb: string) { // soft radial light
+  const c = size / 2, gr = g.createRadialGradient(c, c, 0, c, c, c);
+  gr.addColorStop(0, `rgba(${rgb},0.55)`); gr.addColorStop(0.5, `rgba(${rgb},0.18)`); gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr; g.fillRect(0, 0, size, size);
+}
+export function drawVignette(g: Ctx, w: number, h: number) {
+  const gr = g.createRadialGradient(w / 2, h / 2, h * 0.35, w / 2, h / 2, h * 0.95);
+  gr.addColorStop(0, 'rgba(4,6,14,0)'); gr.addColorStop(1, 'rgba(4,6,14,0.55)');
+  g.fillStyle = gr; g.fillRect(0, 0, w, h);
 }

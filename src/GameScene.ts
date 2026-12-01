@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import type { Profile } from './profiles';
 import {
   makeCanvas, drawGuard, drawEnemy, ENEMY_KEYS, ENEMY_SIZE, drawPeso, PESO_KEYS, PESO_SIZE,
-  drawBullet, drawPellet, drawBaton, drawFloorTile, drawShelf,
+  drawBullet, drawPellet, drawBaton, drawFloorTile, drawShelf, drawExitSign, drawHeart, drawGlow, drawVignette,
 } from './art';
 
 const W = 960, H = 540;
@@ -14,6 +14,7 @@ interface WState { id: WId; lvl: number; dmg: number; rate: number; cd: number; 
 interface Enemy { s: Phaser.GameObjects.Image; tier: number; hp: number; maxHp: number; speed: number; dmg: number; r: number; flash: number; }
 interface Bullet { s: Phaser.GameObjects.Image; vx: number; vy: number; dmg: number; life: number; pierce: number; hit: Set<Enemy>; }
 interface Peso { s: Phaser.GameObjects.Image; value: number; bob: number; }
+interface Heal { s: Phaser.GameObjects.Image; g: Phaser.GameObjects.Image; bob: number; }
 interface Option { key: string; title: string; desc: string; tag: string; apply: () => void; }
 
 const ENEMY_BASE = [
@@ -34,7 +35,7 @@ export class GameScene extends Phaser.Scene {
   private time_s = 0; private kills = 0; private pesosTotal = 0; private pesoProgress = 0; private pesoThreshold = 10; private buffsTaken = 0;
   private pendingBuffs = 0; private choosing = false; private dead = false;
   private weapons: Record<string, WState> = {};
-  private enemies: Enemy[] = []; private bullets: Bullet[] = []; private pesos: Peso[] = [];
+  private enemies: Enemy[] = []; private bullets: Bullet[] = []; private pesos: Peso[] = []; private heals: Heal[] = []; private healAcc = 0; private emLights: Phaser.GameObjects.Image[] = []; private glow!: Phaser.GameObjects.Image;
   private spawnAcc = 0; private pesoAcc = 0;
   private player!: Phaser.GameObjects.Image;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
@@ -53,10 +54,11 @@ export class GameScene extends Phaser.Scene {
     this.px = WORLD / 2; this.py = WORLD / 2; this.hp = this.maxHp = 100; this.speedMul = 1; this.invuln = 0; this.dashT = 0; this.dashCd = 0;
     this.time_s = 0; this.kills = 0; this.pesosTotal = 0; this.pesoProgress = 0; this.pesoThreshold = 10; this.buffsTaken = 0;
     this.pendingBuffs = 0; this.choosing = false; this.dead = false;
-    this.enemies = []; this.bullets = []; this.pesos = []; this.spawnAcc = 0; this.pesoAcc = 0; this.choiceObjs = [];
+    this.enemies = []; this.bullets = []; this.pesos = []; this.heals = []; this.healAcc = 0; this.emLights = []; this.spawnAcc = 0; this.pesoAcc = 0; this.choiceObjs = [];
     this.weapons = { pistol: this.newWeapon('pistol') };
     const q = new URLSearchParams(location.search); // ?start=MINUTES jumps ahead (testing / demo)
     if (q.get('start')) this.time_s = Number(q.get('start')) * 60;
+    if (q.get('heal')) this.healAcc = 21.5;
     if (q.get('buffs')) this.pendingBuffs = Number(q.get('buffs'));
 
     this.makeTextures();
@@ -67,10 +69,37 @@ export class GameScene extends Phaser.Scene {
       if (Math.hypot(x - WORLD / 2, y - WORLD / 2) < 260) continue;
       this.add.image(x, y, 'shelf').setScale(3).setDepth(1).setAlpha(0.9);
     }
+    // moonlight pools from high windows
+    for (let i = 0; i < 16; i++) {
+      const x = Phaser.Math.Between(150, WORLD - 150), y = Phaser.Math.Between(150, WORLD - 150);
+      this.add.image(x, y, 'glowW').setScale(Phaser.Math.FloatBetween(2.2, 3.4), Phaser.Math.FloatBetween(1.4, 2.4)).setDepth(2).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.55);
+    }
+    // wall band + neon exit signs + emergency lights along the edge
+    const wall = this.add.graphics().setDepth(3);
+    wall.fillStyle(0x0b0e16, 1);
+    wall.fillRect(0, 0, WORLD, 48); wall.fillRect(0, WORLD - 48, WORLD, 48); wall.fillRect(0, 0, 48, WORLD); wall.fillRect(WORLD - 48, 0, 48, WORLD);
+    wall.fillStyle(0x1f2638, 1);
+    wall.fillRect(0, 44, WORLD, 4); wall.fillRect(0, WORLD - 48, WORLD, 4); wall.fillRect(44, 0, 4, WORLD); wall.fillRect(WORLD - 48, 0, 4, WORLD);
+    for (let i = 1; i < 7; i++) {
+      const t = (i * WORLD) / 7;
+      const spots: [number, number, number][] = [[t, 24, 0], [t, WORLD - 24, 0], [24, t, 1], [WORLD - 24, t, 1]];
+      spots.forEach(([x, y, vert], k) => {
+        if ((i + k) % 2 === 0) {
+          this.add.image(x, y, 'glowG').setScale(2.4).setDepth(4).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.7);
+          this.add.image(x, y, 'exit').setScale(vert ? 2.2 : 3).setDepth(5);
+        } else {
+          const l = this.add.image(x, y, 'glowR').setScale(2).setDepth(4).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.5);
+          this.emLights.push(l);
+          this.tweens.add({ targets: l, alpha: 0.05, duration: 900 + k * 150, yoyo: true, repeat: -1 });
+        }
+      });
+    }
     this.player = this.add.image(this.px, this.py, 'guard0').setScale(3).setDepth(50);
     const cam = this.cameras.main;
     cam.setBounds(0, 0, WORLD, WORLD);
     cam.startFollow(this.player, true, 0.12, 0.12);
+    this.glow = this.add.image(this.px, this.py, 'glowP').setScale(3.2).setDepth(49).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.55); // guard's flashlight halo
+    this.add.image(0, 0, 'vig').setOrigin(0, 0).setScrollFactor(0).setDepth(90);
 
     const kb = this.input.keyboard!;
     this.keys = kb.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,SHIFT,ONE,TWO,THREE') as Record<string, Phaser.Input.Keyboard.Key>;
@@ -108,7 +137,9 @@ export class GameScene extends Phaser.Scene {
     ENEMY_KEYS.forEach((k, i) => add(k, ENEMY_SIZE[i][0], ENEMY_SIZE[i][1], (g) => drawEnemy(i, g)));
     PESO_KEYS.forEach((k, i) => add(k, PESO_SIZE[i][0], PESO_SIZE[i][1], (g) => drawPeso(i, g)));
     add('bullet', 4, 2, drawBullet); add('pellet', 3, 3, drawPellet); add('baton', 14, 5, drawBaton);
-    add('floor', 32, 32, drawFloorTile); add('shelf', 48, 16, drawShelf);
+    add('floor', 32, 32, drawFloorTile); add('exit', 24, 10, drawExitSign); add('heart', 12, 9, drawHeart);
+    add('glowW', 256, 256, (g) => drawGlow(g, 256, '150,185,255')); add('glowG', 128, 128, (g) => drawGlow(g, 128, '57,255,106'));
+    add('glowR', 128, 128, (g) => drawGlow(g, 128, '255,50,50')); add('glowP', 128, 128, (g) => drawGlow(g, 128, '255,225,170')); add('vig', W, H, (g) => drawVignette(g, W, H)); add('shelf', 48, 16, drawShelf);
   }
 
   // ---------- weapons & buffs ----------
@@ -216,15 +247,22 @@ export class GameScene extends Phaser.Scene {
     const tier = this.pickWeighted(this.enemyWeights());
     const m = this.time_s / 60, b = ENEMY_BASE[tier];
     const a = Math.random() * Math.PI * 2, d = 520 + Math.random() * 120;
-    const x = Phaser.Math.Clamp(this.px + Math.cos(a) * d, 20, WORLD - 20), y = Phaser.Math.Clamp(this.py + Math.sin(a) * d, 20, WORLD - 20);
+    const x = Phaser.Math.Clamp(this.px + Math.cos(a) * d, 60, WORLD - 60), y = Phaser.Math.Clamp(this.py + Math.sin(a) * d, 60, WORLD - 60);
     const s = this.add.image(x, y, ENEMY_KEYS[tier]).setScale(3).setDepth(10 + tier);
     const hp = b.hp * (1 + 0.18 * m);
     this.enemies.push({ s, tier, hp, maxHp: hp, speed: b.speed * Math.min(1.4, 1 + 0.03 * m), dmg: b.dmg * (1 + 0.06 * m), r: b.r, flash: 0 });
   }
+  private spawnHeal() {
+    const a = Math.random() * Math.PI * 2, d = 160 + Math.random() * 420;
+    const x = Phaser.Math.Clamp(this.px + Math.cos(a) * d, 80, WORLD - 80), y = Phaser.Math.Clamp(this.py + Math.sin(a) * d, 80, WORLD - 80);
+    const s = this.add.image(x, y, 'heart').setScale(3.2).setDepth(6);
+    const g = this.add.image(x, y, 'glowR').setScale(0.9).setDepth(5).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.8);
+    this.heals.push({ s, g, bob: 0 });
+  }
   private spawnPeso() {
     const tier = this.pickWeighted(this.pesoWeights());
-    const a = Math.random() * Math.PI * 2, d = 90 + Math.random() * 520;
-    const x = Phaser.Math.Clamp(this.px + Math.cos(a) * d, 30, WORLD - 30), y = Phaser.Math.Clamp(this.py + Math.sin(a) * d, 30, WORLD - 30);
+    const a = Math.random() * Math.PI * 2, d = 80 + Math.random() * 480;
+    const x = Phaser.Math.Clamp(this.px + Math.cos(a) * d, 70, WORLD - 70), y = Phaser.Math.Clamp(this.py + Math.sin(a) * d, 70, WORLD - 70);
     const s = this.add.image(x, y, PESO_KEYS[tier]).setScale(2.6).setDepth(5);
     this.pesos.push({ s, value: PESO_VALUE[tier], bob: Math.random() * 6 });
   }
@@ -318,8 +356,8 @@ export class GameScene extends Phaser.Scene {
     this.dashCd = Math.max(0, this.dashCd - dt);
     let sp = 190 * this.speedMul;
     if (this.dashT > 0) { this.dashT -= dt; mx = this.dashDir.x; my = this.dashDir.y; const dl = Math.hypot(mx, my) || 1; mx /= dl; my /= dl; sp *= 3.6; }
-    this.px = Phaser.Math.Clamp(this.px + mx * sp * dt, 16, WORLD - 16);
-    this.py = Phaser.Math.Clamp(this.py + my * sp * dt, 16, WORLD - 16);
+    this.px = Phaser.Math.Clamp(this.px + mx * sp * dt, 64, WORLD - 64);
+    this.py = Phaser.Math.Clamp(this.py + my * sp * dt, 64, WORLD - 64);
     if (Math.abs(mx) > 0.1) this.facing = mx > 0 ? 1 : -1;
     this.walkT += dt * (ml > 0.05 ? 1 : 0);
     this.player.setPosition(this.px, this.py).setTexture('guard' + (Math.floor(this.walkT / 0.16) % 2)).setScale(3 * this.facing, 3);
@@ -332,7 +370,11 @@ export class GameScene extends Phaser.Scene {
     while (this.spawnAcc >= 1 && this.enemies.length < 240) { this.spawnAcc -= 1; this.spawnEnemy(); }
     this.spawnAcc = Math.min(this.spawnAcc, 3);
     this.pesoAcc += dt;
-    if (this.pesoAcc > 0.7 && this.pesos.length < 34) { this.pesoAcc = 0; this.spawnPeso(); }
+    if (this.pesoAcc > 0.28 && this.pesos.length < 70) { this.pesoAcc = 0; this.spawnPeso(); }
+
+    // health pickups: flat, scarce spawn (one every ~22s, max 2 on the map)
+    this.healAcc += dt;
+    if (this.healAcc > 22 && this.heals.length < 2) { this.healAcc = 0; this.spawnHeal(); }
 
     // weapons
     Object.values(this.weapons).forEach((w) => this.fire(w, dt));
@@ -366,6 +408,14 @@ export class GameScene extends Phaser.Scene {
         if (this.hp <= 0) { this.hp = 0; this.gameOver(); return; }
       }
     }
+
+    for (let i = this.heals.length - 1; i >= 0; i--) {
+      const h = this.heals[i]; h.bob += dt * 3; h.s.setScale(3.2 + Math.sin(h.bob) * 0.25);
+      if (Math.hypot(h.s.x - this.px, h.s.y - this.py) < 30) {
+        if (this.hp < this.maxHp) { this.hp = Math.min(this.maxHp, this.hp + 25); h.s.destroy(); h.g.destroy(); this.heals.splice(i, 1); }
+      }
+    }
+    this.glow.setPosition(this.px, this.py);
 
     // pesos
     for (let i = this.pesos.length - 1; i >= 0; i--) {
