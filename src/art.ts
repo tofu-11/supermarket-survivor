@@ -151,3 +151,18 @@ export function drawVignette(g: Ctx, w: number, h: number) {
   gr.addColorStop(0, 'rgba(4,6,14,0)'); gr.addColorStop(1, 'rgba(4,6,14,0.55)');
   g.fillStyle = gr; g.fillRect(0, 0, w, h);
 }
+
+// ---------- extra weapons ----------
+export function drawKnife(g: Ctx) { R(g, '#e8eef5', 0, 1, 7, 1); R(g, '#b9c3cf', 1, 2, 5, 1); R(g, '#e8eef5', 6, 0, 1, 1); R(g, '#6b4a2a', 7, 0, 3, 3); R(g, '#222', 7, 0, 1, 3); }
+export function drawSword(g: Ctx) { // origin at hilt (left), blade to the right
+  R(g, '#5a3a20', 0, 2, 5, 3); R(g, '#e0b030', 5, 0, 2, 7); R(g, '#e8eef5', 7, 2, 14, 3); R(g, '#fff', 7, 2, 14, 1); R(g, '#9aa7b8', 7, 4, 14, 1); R(g, '#e8eef5', 21, 3, 1, 1);
+}
+export function drawGrenade(g: Ctx) { R(g, '#5b7a35', 1, 3, 6, 7); R(g, '#6f9442', 2, 3, 2, 6); R(g, '#3d5223', 1, 9, 6, 1); R(g, '#9aa3ad', 3, 1, 3, 2); R(g, '#e0b030', 6, 0, 1, 2); R(g, '#222', 3, 5, 3, 1); }
+export function drawMolotov(g: Ctx) {
+  R(g, '#3f8f4f', 1, 4, 5, 7); R(g, '#6bc17b', 2, 5, 1, 5); R(g, '#3f8f4f', 2, 2, 3, 3); R(g, '#e8d7a0', 3, 1, 1, 1);
+  R(g, '#ffd447', 3, 0, 1, 1); R(g, '#ff8a1e', 2, 0, 1, 1); R(g, '#ff8a1e', 4, 0, 1, 1); R(g, '#d8d2c0', 2, 6, 3, 3);
+}
+export function drawPan(g: Ctx) { // origin near circle centre (5,5), handle to the right
+  for (let y = 0; y < 11; y++) for (let x = 0; x < 11; x++) { const d = (x - 5) ** 2 + (y - 5) ** 2; if (d <= 25) R(g, d > 16 ? '#15171c' : '#3a3f4b', x, y, 1, 1); }
+  R(g, '#6b4a2a', 11, 4, 6, 3); R(g, '#9aa3ad', 3, 3, 2, 1);
+}

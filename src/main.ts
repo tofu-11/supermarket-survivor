@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { GameScene } from './GameScene';
 import { renderMenu } from './ui';
+import { audio } from './audio';
 import { recordRun, type Profile } from './profiles';
 
 const menu = document.getElementById('menu')!;
@@ -8,12 +9,14 @@ const root = document.getElementById('menuRoot')!;
 let game: Phaser.Game | null = null;
 
 function showMenu() {
+  audio.setMusic(false);
   if (game) game.scene.stop('Game');
   menu.classList.remove('hidden');
   renderMenu(root, play);
 }
 
 function play(profile: Profile) {
+  audio.unlock();
   menu.classList.add('hidden');
   if (!game) {
     game = new Phaser.Game({

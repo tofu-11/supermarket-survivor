@@ -2,18 +2,22 @@ import Phaser from 'phaser';
 import type { Profile } from './profiles';
 import {
   makeCanvas, drawGuard, drawEnemy, ENEMY_KEYS, ENEMY_SIZE, drawPeso, PESO_KEYS, PESO_SIZE,
-  drawBullet, drawPellet, drawBaton, drawFloorTile, drawShelf, drawExitSign, drawHeart, drawGlow, drawVignette,
+  drawBullet, drawPellet, drawBaton, drawFloorTile, drawShelf, drawExitSign, drawHeart, drawGlow, drawVignette, drawKnife, drawSword, drawGrenade, drawMolotov, drawPan,
 } from './art';
+
+import { audio } from './audio';
 
 const W = 960, H = 540;
 const WORLD = 2600;
 const FONT = 'Courier New, monospace';
 
-type WId = 'pistol' | 'baton' | 'shotgun';
-interface WState { id: WId; lvl: number; dmg: number; rate: number; cd: number; range: number; count: number; pierce: number; arc: number; spread: number; specials: Record<string, number>; }
+type WId = 'pistol' | 'baton' | 'shotgun' | 'knives' | 'sword' | 'grenade' | 'molotov' | 'pan';
+interface WState { id: WId; lvl: number; dmg: number; rate: number; cd: number; range: number; count: number; pierce: number; arc: number; spread: number; radius: number; dur: number; specials: Record<string, number>; }
 interface Enemy { s: Phaser.GameObjects.Image; tier: number; hp: number; maxHp: number; speed: number; dmg: number; r: number; flash: number; }
 interface Bullet { s: Phaser.GameObjects.Image; vx: number; vy: number; dmg: number; life: number; pierce: number; hit: Set<Enemy>; }
 interface Peso { s: Phaser.GameObjects.Image; value: number; bob: number; }
+interface Lob { s: Phaser.GameObjects.Image; sx: number; sy: number; tx: number; ty: number; t: number; dur: number; kind: 'grenade' | 'molotov'; w: WState; }
+interface Fire { x: number; y: number; r: number; life: number; tick: number; dmg: number; g: Phaser.GameObjects.Image; }
 interface Heal { s: Phaser.GameObjects.Image; g: Phaser.GameObjects.Image; bob: number; }
 interface Option { key: string; title: string; desc: string; tag: string; apply: () => void; }
 
@@ -25,7 +29,13 @@ const ENEMY_BASE = [
   { hp: 220, speed: 50, dmg: 26, r: 34 },
 ];
 const PESO_VALUE = [1, 5, 10, 20];
-const WEAPON_NAMES: Record<WId, string> = { pistol: "Guard's Pistol", baton: 'Baton', shotgun: 'Shotgun' };
+const WEAPON_NAMES: Record<WId, string> = { pistol: "Guard's Pistol", baton: 'Baton', shotgun: 'Shotgun', knives: 'Throwing Knives', sword: 'Sword', grenade: 'Grenades', molotov: 'Molotovs', pan: 'Frying Pans' };
+const WEAPON_DESC: Record<WId, string> = {
+  pistol: '', baton: 'Melee swing. Hits everything in a wide arc.', shotgun: 'Spread of pellets. Brutal up close.',
+  knives: 'Fast piercing knives thrown at the nearest enemy.', sword: 'Long, heavy slash with great reach.',
+  grenade: 'Lobbed at enemies, explodes in an area.', molotov: 'Leaves a pool of fire that burns for seconds.', pan: 'Pans orbit you and clobber anything close.',
+};
+const MAX_WEAPONS = 6;
 
 export class GameScene extends Phaser.Scene {
   private profile!: Profile;
@@ -35,7 +45,7 @@ export class GameScene extends Phaser.Scene {
   private time_s = 0; private kills = 0; private pesosTotal = 0; private pesoProgress = 0; private pesoThreshold = 10; private buffsTaken = 0;
   private pendingBuffs = 0; private choosing = false; private dead = false;
   private weapons: Record<string, WState> = {};
-  private enemies: Enemy[] = []; private bullets: Bullet[] = []; private pesos: Peso[] = []; private heals: Heal[] = []; private healAcc = 0; private emLights: Phaser.GameObjects.Image[] = []; private glow!: Phaser.GameObjects.Image;
+  private enemies: Enemy[] = []; private bullets: Bullet[] = []; private pesos: Peso[] = []; private heals: Heal[] = []; private lobs: Lob[] = []; private fires: Fire[] = []; private panGfx: Phaser.GameObjects.Image[] = []; private panAng = 0; private panHit = new Map<Enemy, number>(); private paused = false; private pauseObjs: Phaser.GameObjects.GameObject[] = []; private muteTxt!: Phaser.GameObjects.Text; private healAcc = 0; private emLights: Phaser.GameObjects.Image[] = []; private glow!: Phaser.GameObjects.Image;
   private spawnAcc = 0; private pesoAcc = 0;
   private player!: Phaser.GameObjects.Image;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
@@ -54,10 +64,11 @@ export class GameScene extends Phaser.Scene {
     this.px = WORLD / 2; this.py = WORLD / 2; this.hp = this.maxHp = 100; this.speedMul = 1; this.invuln = 0; this.dashT = 0; this.dashCd = 0;
     this.time_s = 0; this.kills = 0; this.pesosTotal = 0; this.pesoProgress = 0; this.pesoThreshold = 10; this.buffsTaken = 0;
     this.pendingBuffs = 0; this.choosing = false; this.dead = false;
-    this.enemies = []; this.bullets = []; this.pesos = []; this.heals = []; this.healAcc = 0; this.emLights = []; this.spawnAcc = 0; this.pesoAcc = 0; this.choiceObjs = [];
+    this.enemies = []; this.bullets = []; this.pesos = []; this.heals = []; this.lobs = []; this.fires = []; this.panGfx = []; this.panAng = 0; this.panHit = new Map(); this.paused = false; this.pauseObjs = []; this.healAcc = 0; this.emLights = []; this.spawnAcc = 0; this.pesoAcc = 0; this.choiceObjs = [];
     this.weapons = { pistol: this.newWeapon('pistol') };
     const q = new URLSearchParams(location.search); // ?start=MINUTES jumps ahead (testing / demo)
     if (q.get('start')) this.time_s = Number(q.get('start')) * 60;
+    (q.get('give') ?? '').split(',').filter(Boolean).forEach((id) => { if (id in WEAPON_NAMES) this.weapons[id] = this.newWeapon(id as WId); }); // testing: ?give=grenade,molotov
     if (q.get('heal')) this.healAcc = 21.5;
     if (q.get('buffs')) this.pendingBuffs = Number(q.get('buffs'));
 
@@ -102,15 +113,20 @@ export class GameScene extends Phaser.Scene {
     this.add.image(0, 0, 'vig').setOrigin(0, 0).setScrollFactor(0).setDepth(90);
 
     const kb = this.input.keyboard!;
-    this.keys = kb.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,SHIFT,ONE,TWO,THREE') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = kb.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,SHIFT,ONE,TWO,THREE,P,ESC,M') as Record<string, Phaser.Input.Keyboard.Key>;
 
     const t = (x: number, y: number, size: number, color = '#fff') =>
       this.add.text(x, y, '', { fontFamily: FONT, fontSize: size + 'px', color, stroke: '#000', strokeThickness: 4 }).setScrollFactor(0).setDepth(100);
     this.hud = { hp: this.add.graphics().setScrollFactor(0).setDepth(100), txt: t(16, 38, 18), weap: t(16, H - 64, 14, '#cfe8ff'), dash: t(W - 190, H - 30, 16, '#9fd3ff') };
+    const pb = this.add.text(W - 14, 12, '|| PAUSE', { fontFamily: FONT, fontSize: '16px', color: '#cfe8ff', stroke: '#000', strokeThickness: 4 }).setOrigin(1, 0).setScrollFactor(0).setDepth(100).setInteractive({ useHandCursor: true });
+    pb.on('pointerup', () => this.togglePause());
+    this.muteTxt = this.add.text(W - 14, 36, '', { fontFamily: FONT, fontSize: '12px', color: '#9fb0c8', stroke: '#000', strokeThickness: 3 }).setOrigin(1, 0).setScrollFactor(0).setDepth(100);
+    audio.unlock(); audio.setMusic(true); audio.setIntensity(0);
     this.stickGfx = this.add.graphics().setScrollFactor(0).setDepth(99);
 
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      if (this.choosing || this.dead) return;
+      if (this.choosing || this.dead || this.paused) return;
+      if (p.x > W - 120 && p.y < 60) return;
       if (p.x > W - 150 && p.y > H - 120) { this.tryDash(); return; }
       this.stick = { active: true, ox: p.x, oy: p.y, dx: 0, dy: 0 };
     });
@@ -136,6 +152,8 @@ export class GameScene extends Phaser.Scene {
     for (let f = 0; f < 2; f++) add('guard' + f, 16, 16, (g) => drawGuard(g, this.profile, f));
     ENEMY_KEYS.forEach((k, i) => add(k, ENEMY_SIZE[i][0], ENEMY_SIZE[i][1], (g) => drawEnemy(i, g)));
     PESO_KEYS.forEach((k, i) => add(k, PESO_SIZE[i][0], PESO_SIZE[i][1], (g) => drawPeso(i, g)));
+    add('knife', 10, 3, drawKnife); add('sword', 22, 7, drawSword); add('grenade', 8, 10, drawGrenade); add('molotov', 7, 11, drawMolotov); add('pan', 17, 11, drawPan);
+    add('glowO', 128, 128, (g) => drawGlow(g, 128, '255,140,30'));
     add('bullet', 4, 2, drawBullet); add('pellet', 3, 3, drawPellet); add('baton', 14, 5, drawBaton);
     add('floor', 32, 32, drawFloorTile); add('exit', 24, 10, drawExitSign); add('heart', 12, 9, drawHeart);
     add('glowW', 256, 256, (g) => drawGlow(g, 256, '150,185,255')); add('glowG', 128, 128, (g) => drawGlow(g, 128, '57,255,106'));
@@ -144,35 +162,45 @@ export class GameScene extends Phaser.Scene {
 
   // ---------- weapons & buffs ----------
   private newWeapon(id: WId): WState {
-    const base = {
-      pistol: { dmg: 8, rate: 2.2, range: 460, count: 1, pierce: 0, arc: 0, spread: 0 },
-      baton: { dmg: 18, rate: 1.1, range: 85, count: 1, pierce: 0, arc: 140, spread: 0 },
-      shotgun: { dmg: 5, rate: 0.9, range: 320, count: 5, pierce: 0, arc: 0, spread: 38 },
-    }[id];
-    return { id, lvl: 1, cd: 0, specials: {}, ...base };
+    const z = { count: 1, pierce: 0, arc: 0, spread: 0, radius: 0, dur: 0 };
+    const base: Record<WId, Partial<WState> & { dmg: number; rate: number; range: number }> = {
+      pistol: { dmg: 8, rate: 2.2, range: 460 },
+      baton: { dmg: 18, rate: 1.1, range: 85, arc: 140 },
+      shotgun: { dmg: 5, rate: 0.9, range: 320, count: 5, spread: 38 },
+      knives: { dmg: 11, rate: 1.7, range: 400, count: 1, pierce: 1 },
+      sword: { dmg: 34, rate: 0.75, range: 125, arc: 110 },
+      grenade: { dmg: 42, rate: 0.5, range: 420, radius: 95 },
+      molotov: { dmg: 9, rate: 0.4, range: 400, radius: 70, dur: 3.5 },
+      pan: { dmg: 12, rate: 1, range: 78, count: 2 },
+    };
+    return { id, lvl: 1, cd: 0, specials: {}, ...z, ...base[id] };
   }
 
   private buildOptions(): Option[] {
     const opts: Option[] = [];
-    (['baton', 'shotgun'] as WId[]).forEach((id) => {
-      if (!this.weapons[id]) opts.push({ key: 'new-' + id, title: WEAPON_NAMES[id], tag: 'NEW WEAPON', desc: id === 'baton' ? 'Melee swing. Hits everything in a wide arc.' : 'Spread of pellets. Brutal up close.', apply: () => { this.weapons[id] = this.newWeapon(id); } });
-    });
+    if (Object.keys(this.weapons).length < MAX_WEAPONS) {
+      (['baton', 'shotgun', 'knives', 'sword', 'grenade', 'molotov', 'pan'] as WId[]).forEach((id) => {
+        if (!this.weapons[id]) opts.push({ key: 'new-' + id, title: WEAPON_NAMES[id], tag: 'NEW WEAPON', desc: WEAPON_DESC[id], apply: () => { this.weapons[id] = this.newWeapon(id); } });
+      });
+    }
+    type Sp = [string, string, string, (w: WState) => void];
+    const SPECIALS: Record<WId, Sp[]> = {
+      pistol: [['multi', 'Twin Shot +1', 'Fire one extra bullet per shot.', (w) => { w.count++; }], ['pierce', 'Piercing Rounds +1', 'Bullets go through one more enemy.', (w) => { w.pierce++; }]],
+      baton: [['reach', 'Long Baton +20%', 'Swing reaches further.', (w) => { w.range *= 1.2; }], ['arc', 'Wide Swing +40deg', 'Wider arc, more targets.', (w) => { w.arc = Math.min(360, w.arc + 40); }]],
+      shotgun: [['pellets', 'More Pellets +2', 'Two extra pellets per blast.', (w) => { w.count += 2; }], ['range', 'Choke +20% range', 'Pellets travel further.', (w) => { w.range *= 1.2; }]],
+      knives: [['count', 'Extra Knife +1', 'Throw one more knife per volley.', (w) => { w.count++; }], ['pierce', 'Razor Edge +1', 'Knives pierce one more enemy.', (w) => { w.pierce++; }]],
+      sword: [['reach', 'Longer Blade +20%', 'Slash reaches further.', (w) => { w.range *= 1.2; }], ['arc', 'Sweeping Slash +50deg', 'Cut a much wider arc.', (w) => { w.arc = Math.min(360, w.arc + 50); }]],
+      grenade: [['radius', 'Bigger Blast +20%', 'Larger explosion radius.', (w) => { w.radius *= 1.2; }], ['count', 'Extra Grenade +1', 'Lob one more grenade per throw.', (w) => { w.count++; }]],
+      molotov: [['radius', 'Bigger Fire +25%', 'Fire pool covers more ground.', (w) => { w.radius *= 1.25; }], ['dur', 'Longer Burn +1.5s', 'Flames last longer.', (w) => { w.dur += 1.5; }]],
+      pan: [['count', 'Extra Pan +1', 'Another pan joins the orbit.', (w) => { w.count++; }], ['orbit', 'Wider Orbit +20%', 'Pans swing further out.', (w) => { w.range *= 1.2; }]],
+    };
     Object.values(this.weapons).forEach((w) => {
       const tag = `${WEAPON_NAMES[w.id].toUpperCase()} Lv${w.lvl}`;
       opts.push({ key: w.id + '-dmg', title: 'Damage +25%', tag, desc: `${WEAPON_NAMES[w.id]} hits harder.`, apply: () => { w.dmg *= 1.25; w.lvl++; } });
-      opts.push({ key: w.id + '-rate', title: 'Fire Rate +20%', tag, desc: `${WEAPON_NAMES[w.id]} attacks faster.`, apply: () => { w.rate *= 1.2; w.lvl++; } });
-      const cap = (k: string) => (w.specials[k] ?? 0) < 4;
-      const sp = (k: string) => { w.specials[k] = (w.specials[k] ?? 0) + 1; w.lvl++; };
-      if (w.id === 'pistol') {
-        if (cap('multi')) opts.push({ key: 'pistol-multi', title: 'Twin Shot +1', tag, desc: 'Fire one extra bullet per shot.', apply: () => { w.count++; sp('multi'); } });
-        if (cap('pierce')) opts.push({ key: 'pistol-pierce', title: 'Piercing Rounds +1', tag, desc: 'Bullets go through one more enemy.', apply: () => { w.pierce++; sp('pierce'); } });
-      } else if (w.id === 'baton') {
-        if (cap('reach')) opts.push({ key: 'baton-reach', title: 'Long Baton +20%', tag, desc: 'Swing reaches further.', apply: () => { w.range *= 1.2; sp('reach'); } });
-        if (cap('arc')) opts.push({ key: 'baton-arc', title: 'Wide Swing +40deg', tag, desc: 'Wider arc, more targets.', apply: () => { w.arc = Math.min(360, w.arc + 40); sp('arc'); } });
-      } else {
-        if (cap('pellets')) opts.push({ key: 'shotgun-pellets', title: 'More Pellets +2', tag, desc: 'Two extra pellets per blast.', apply: () => { w.count += 2; sp('pellets'); } });
-        if (cap('range')) opts.push({ key: 'shotgun-range', title: 'Choke +20% range', tag, desc: 'Pellets travel further.', apply: () => { w.range *= 1.2; sp('range'); } });
-      }
+      opts.push({ key: w.id + '-rate', title: w.id === 'pan' ? 'Spin Speed +20%' : 'Fire Rate +20%', tag, desc: w.id === 'pan' ? 'Pans orbit faster and hit more often.' : `${WEAPON_NAMES[w.id]} attacks faster.`, apply: () => { w.rate *= 1.2; w.lvl++; } });
+      SPECIALS[w.id].forEach(([k, title, desc, fn]) => {
+        if ((w.specials[k] ?? 0) < 4) opts.push({ key: w.id + '-' + k, title, tag, desc, apply: () => { fn(w); w.specials[k] = (w.specials[k] ?? 0) + 1; w.lvl++; } });
+      });
     });
     opts.push({ key: 'speed', title: 'Running Shoes +10%', tag: 'PASSIVE', desc: 'Move faster.', apply: () => { this.speedMul *= 1.1; } });
     opts.push({ key: 'hp', title: 'Vitamins +25 max HP', tag: 'PASSIVE', desc: 'More health, and heal 25.', apply: () => { this.maxHp += 25; this.hp = Math.min(this.maxHp, this.hp + 25); } });
@@ -180,10 +208,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private showChoice() {
-    this.choosing = true;
+    this.choosing = true; audio.play('buff');
     const pool = Phaser.Utils.Array.Shuffle(this.buildOptions());
-    // prefer new weapons so they show up early
-    pool.sort((a, b) => (a.tag === 'NEW WEAPON' ? -1 : 0) - (b.tag === 'NEW WEAPON' ? -1 : 0) + (Math.random() - 0.5) * 0.9);
     this.choiceOpts = pool.slice(0, 3);
     const o = this.choiceObjs;
     const dim = this.add.rectangle(0, 0, W, H, 0x000000, 0.65).setOrigin(0, 0).setScrollFactor(0).setDepth(200);
@@ -208,6 +234,7 @@ export class GameScene extends Phaser.Scene {
 
   private pick(i: number) {
     if (!this.choosing) return;
+    audio.play('pick');
     this.choiceOpts[i].apply();
     this.choiceObjs.forEach((g) => g.destroy());
     this.choiceObjs = [];
@@ -274,20 +301,35 @@ export class GameScene extends Phaser.Scene {
     return best;
   }
   private damage(e: Enemy, dmg: number) {
-    e.hp -= dmg; e.flash = 0.08; e.s.setAlpha(0.5);
+    e.hp -= dmg; e.flash = 0.08; e.s.setAlpha(0.5); audio.play('hit');
+  }
+  private explodeAt(x: number, y: number, w: WState) {
+    audio.play('explode');
+    const c = this.add.circle(x, y, w.radius, 0xffa03a, 0.65).setDepth(58).setBlendMode(Phaser.BlendModes.ADD);
+    this.tweens.add({ targets: c, scale: { from: 0.3, to: 1 }, alpha: 0, duration: 380, onComplete: () => c.destroy() });
+    this.cameras.main.shake(120, 0.006);
+    for (const e of this.enemies) if (Math.hypot(e.s.x - x, e.s.y - y) - e.r < w.radius) this.damage(e, w.dmg);
+  }
+  private lob(w: WState, tx: number, ty: number) {
+    const dist = Math.hypot(tx - this.px, ty - this.py);
+    const s = this.add.image(this.px, this.py, w.id === 'grenade' ? 'grenade' : 'molotov').setScale(3).setDepth(60);
+    this.lobs.push({ s, sx: this.px, sy: this.py, tx, ty, t: 0, dur: 0.35 + dist / 900, kind: w.id as 'grenade' | 'molotov', w });
+    audio.play('throw');
   }
   private fire(w: WState, dt: number) {
+    if (w.id === 'pan') return;
     w.cd -= dt;
     if (w.cd > 0) return;
     const t = this.nearest(w.range);
     if (!t) return;
     w.cd = 1 / w.rate;
     const ang = Math.atan2(t.s.y - this.py, t.s.x - this.px);
-    if (w.id === 'baton') {
-      const sw = this.add.image(this.px, this.py, 'baton').setOrigin(0, 0.5).setScale(4).setDepth(60);
+    if (w.id === 'baton' || w.id === 'sword') {
+      const sw = this.add.image(this.px, this.py, w.id).setOrigin(0, 0.5).setScale(w.id === 'sword' ? 4.5 : 4).setDepth(60);
       const half = Phaser.Math.DegToRad(w.arc / 2);
       sw.rotation = ang - half;
       this.tweens.add({ targets: sw, rotation: ang + half, duration: 160, onComplete: () => sw.destroy() });
+      audio.play('swing');
       for (const e of this.enemies) {
         const dx = e.s.x - this.px, dy = e.s.y - this.py, d = Math.hypot(dx, dy);
         if (d - e.r > w.range) continue;
@@ -296,25 +338,100 @@ export class GameScene extends Phaser.Scene {
       }
       return;
     }
-    const spreadRad = Phaser.Math.DegToRad(w.id === 'shotgun' ? w.spread : 9 * (w.count - 1));
-    const speed = w.id === 'shotgun' ? 520 : 700;
+    if (w.id === 'grenade' || w.id === 'molotov') {
+      const inRange = this.enemies.filter((e) => Math.hypot(e.s.x - this.px, e.s.y - this.py) < w.range);
+      for (let i = 0; i < w.count; i++) {
+        const e = i === 0 ? t : inRange[Math.floor(Math.random() * inRange.length)] ?? t;
+        this.lob(w, e.s.x + (i ? (Math.random() - 0.5) * 60 : 0), e.s.y + (i ? (Math.random() - 0.5) * 60 : 0));
+      }
+      return;
+    }
+    const sh = w.id === 'shotgun', kn = w.id === 'knives';
+    const spreadRad = Phaser.Math.DegToRad(sh ? w.spread : kn ? 7 * (w.count - 1) : 9 * (w.count - 1));
+    const speed = sh ? 520 : kn ? 650 : 700;
+    audio.play(sh ? 'shotgun' : kn ? 'knife' : 'pistol');
     for (let i = 0; i < w.count; i++) {
       const f = w.count === 1 ? 0 : i / (w.count - 1) - 0.5;
-      const a = ang + f * spreadRad + (w.id === 'shotgun' ? (Math.random() - 0.5) * 0.12 : 0);
-      const s = this.add.image(this.px, this.py, w.id === 'shotgun' ? 'pellet' : 'bullet').setScale(3).setDepth(55);
+      const a = ang + f * spreadRad + (sh ? (Math.random() - 0.5) * 0.12 : 0);
+      const s = this.add.image(this.px, this.py, sh ? 'pellet' : kn ? 'knife' : 'bullet').setScale(3).setDepth(55);
       s.rotation = a;
       this.bullets.push({ s, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, dmg: w.dmg, life: w.range / speed, pierce: w.pierce, hit: new Set() });
     }
   }
 
+  private updatePans(dt: number) {
+    const w = this.weapons.pan;
+    if (!w) return;
+    while (this.panGfx.length < w.count) this.panGfx.push(this.add.image(this.px, this.py, 'pan').setOrigin(5 / 17, 0.5).setScale(2.6).setDepth(56));
+    this.panAng += dt * 2.6 * w.rate;
+    this.panGfx.forEach((g, i) => {
+      const a = this.panAng + (i * Math.PI * 2) / this.panGfx.length;
+      g.setPosition(this.px + Math.cos(a) * w.range, this.py + Math.sin(a) * w.range); g.rotation = a;
+      for (const e of this.enemies) {
+        if (Math.hypot(e.s.x - g.x, e.s.y - g.y) < e.r + 14 && (this.panHit.get(e) ?? 0) <= this.time_s) {
+          this.damage(e, w.dmg); this.panHit.set(e, this.time_s + 0.4 / Math.sqrt(w.rate)); audio.play('pan');
+        }
+      }
+    });
+  }
+
+  private updateLobs(dt: number) {
+    for (let i = this.lobs.length - 1; i >= 0; i--) {
+      const l = this.lobs[i]; l.t += dt;
+      const k = Math.min(1, l.t / l.dur);
+      l.s.x = l.sx + (l.tx - l.sx) * k; l.s.y = l.sy + (l.ty - l.sy) * k - Math.sin(Math.PI * k) * 70; l.s.rotation += dt * 12;
+      if (k >= 1) {
+        l.s.destroy(); this.lobs.splice(i, 1);
+        if (l.kind === 'grenade') this.explodeAt(l.tx, l.ty, l.w);
+        else {
+          audio.play('glass');
+          const g = this.add.image(l.tx, l.ty, 'glowO').setScale((l.w.radius * 2.4) / 128).setDepth(4).setBlendMode(Phaser.BlendModes.ADD);
+          this.tweens.add({ targets: g, alpha: { from: 0.95, to: 0.55 }, duration: 160, yoyo: true, repeat: -1 });
+          this.fires.push({ x: l.tx, y: l.ty, r: l.w.radius, life: l.w.dur, tick: 0, dmg: l.w.dmg, g });
+        }
+      }
+    }
+    for (let i = this.fires.length - 1; i >= 0; i--) {
+      const f = this.fires[i]; f.life -= dt; f.tick -= dt;
+      if (Math.random() < dt * 14) { // flame flicker particles
+        const p = this.add.rectangle(f.x + (Math.random() - 0.5) * f.r * 1.5, f.y + (Math.random() - 0.5) * f.r * 1.2, 6, 6, Math.random() < 0.5 ? 0xffd447 : 0xff6a1a).setDepth(57);
+        this.tweens.add({ targets: p, y: p.y - 26, alpha: 0, duration: 450, onComplete: () => p.destroy() });
+      }
+      if (f.tick <= 0) { f.tick = 0.4; for (const e of this.enemies) if (Math.hypot(e.s.x - f.x, e.s.y - f.y) - e.r < f.r) this.damage(e, f.dmg); }
+      if (f.life <= 0) { this.tweens.killTweensOf(f.g); f.g.destroy(); this.fires.splice(i, 1); }
+    }
+  }
+
+  // ---------- pause ----------
+  private togglePause() {
+    if (this.dead || this.choosing) return;
+    audio.play('pause');
+    if (this.paused) {
+      this.paused = false; this.pauseObjs.forEach((o) => o.destroy()); this.pauseObjs = []; this.tweens.resumeAll(); audio.setMusic(true);
+      return;
+    }
+    this.paused = true; this.stick.active = false; this.stick.dx = this.stick.dy = 0; this.tweens.pauseAll(); audio.setMusic(false);
+    const o = this.pauseObjs;
+    o.push(this.add.rectangle(0, 0, W, H, 0x000000, 0.7).setOrigin(0, 0).setScrollFactor(0).setDepth(300));
+    o.push(this.add.text(W / 2, 120, 'PAUSED', { fontFamily: FONT, fontSize: '48px', color: '#ffd447', stroke: '#000', strokeThickness: 6 }).setOrigin(0.5).setScrollFactor(0).setDepth(301));
+    const btn = (y: number, label: () => string, cb: (t: Phaser.GameObjects.Text) => void) => {
+      const r = this.add.rectangle(W / 2, y, 300, 46, 0x3b4a6b).setScrollFactor(0).setDepth(301).setInteractive({ useHandCursor: true });
+      const t = this.add.text(W / 2, y, label(), { fontFamily: FONT, fontSize: '20px', color: '#fff' }).setOrigin(0.5).setScrollFactor(0).setDepth(302);
+      r.on('pointerup', () => cb(t)); o.push(r, t);
+    };
+    btn(220, () => 'RESUME  [P]', () => this.togglePause());
+    btn(280, () => (audio.muted ? 'SOUND: OFF  [M]' : 'SOUND: ON  [M]'), (t) => { audio.toggleMute(); t.setText(audio.muted ? 'SOUND: OFF  [M]' : 'SOUND: ON  [M]'); });
+    btn(340, () => 'QUIT TO MENU', () => { audio.setMusic(false); this.game.events.emit('ss-menu', {}); });
+  }
+
   private tryDash() {
     if (this.dashCd > 0 || this.dead || this.choosing) return;
-    this.dashT = 0.18; this.dashCd = 3; this.invuln = Math.max(this.invuln, 0.3);
+    audio.play('dash'); this.dashT = 0.18; this.dashCd = 3; this.invuln = Math.max(this.invuln, 0.3);
   }
 
   private gameOver() {
     if (this.dead) return;
-    this.dead = true;
+    this.dead = true; audio.setMusic(false); audio.play('gameover');
     const stats = { seconds: this.time_s, pesos: this.pesosTotal, kills: this.kills, profileId: this.profile.id };
     const dim = this.add.rectangle(0, 0, W, H, 0x300000, 0.7).setOrigin(0, 0).setScrollFactor(0).setDepth(200);
     const mm = Math.floor(this.time_s / 60), ss = Math.floor(this.time_s % 60).toString().padStart(2, '0');
@@ -336,6 +453,9 @@ export class GameScene extends Phaser.Scene {
   update(_t: number, delta: number) {
     const dt = Math.min(delta / 1000, 0.05);
     if (this.dead) return;
+    if (Phaser.Input.Keyboard.JustDown(this.keys.M)) audio.toggleMute();
+    if (Phaser.Input.Keyboard.JustDown(this.keys.P) || Phaser.Input.Keyboard.JustDown(this.keys.ESC)) this.togglePause();
+    if (this.paused) return;
     this.drawHud();
     if (this.choosing) {
       if (Phaser.Input.Keyboard.JustDown(this.keys.ONE)) this.pick(0);
@@ -370,7 +490,7 @@ export class GameScene extends Phaser.Scene {
     while (this.spawnAcc >= 1 && this.enemies.length < 240) { this.spawnAcc -= 1; this.spawnEnemy(); }
     this.spawnAcc = Math.min(this.spawnAcc, 3);
     this.pesoAcc += dt;
-    if (this.pesoAcc > 0.28 && this.pesos.length < 70) { this.pesoAcc = 0; this.spawnPeso(); }
+    if (this.pesoAcc > Math.max(0.3, 0.8 - 0.07 * m) && this.pesos.length < Math.min(70, 30 + 6 * m)) { this.pesoAcc = 0; this.spawnPeso(); }
 
     // health pickups: flat, scarce spawn (one every ~22s, max 2 on the map)
     this.healAcc += dt;
@@ -378,6 +498,8 @@ export class GameScene extends Phaser.Scene {
 
     // weapons
     Object.values(this.weapons).forEach((w) => this.fire(w, dt));
+    this.updatePans(dt); this.updateLobs(dt);
+    audio.setIntensity(Math.min(1, m / 8));
 
     // bullets
     for (let i = this.bullets.length - 1; i >= 0; i--) {
@@ -397,13 +519,13 @@ export class GameScene extends Phaser.Scene {
     // enemies
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
-      if (e.hp <= 0) { e.s.destroy(); this.enemies.splice(i, 1); this.kills++; continue; }
+      if (e.hp <= 0) { e.s.destroy(); this.enemies.splice(i, 1); this.kills++; this.panHit.delete(e); audio.play('kill'); continue; }
       const dx = this.px - e.s.x, dy = this.py - e.s.y, d = Math.hypot(dx, dy) || 1;
       e.s.x += (dx / d) * e.speed * dt; e.s.y += (dy / d) * e.speed * dt;
       e.s.setScale(dx > 0 ? 3 : -3, 3);
       if (e.flash > 0) { e.flash -= dt; if (e.flash <= 0) e.s.setAlpha(1); }
       if (d < e.r + 12 && this.invuln <= 0) {
-        this.hp -= e.dmg; this.invuln = 0.6;
+        this.hp -= e.dmg; this.invuln = 0.6; audio.play('hurt');
         this.cameras.main.shake(90, 0.004);
         if (this.hp <= 0) { this.hp = 0; this.gameOver(); return; }
       }
@@ -412,7 +534,7 @@ export class GameScene extends Phaser.Scene {
     for (let i = this.heals.length - 1; i >= 0; i--) {
       const h = this.heals[i]; h.bob += dt * 3; h.s.setScale(3.2 + Math.sin(h.bob) * 0.25);
       if (Math.hypot(h.s.x - this.px, h.s.y - this.py) < 30) {
-        if (this.hp < this.maxHp) { this.hp = Math.min(this.maxHp, this.hp + 25); h.s.destroy(); h.g.destroy(); this.heals.splice(i, 1); }
+        if (this.hp < this.maxHp) { this.hp = Math.min(this.maxHp, this.hp + 25); audio.play('heal'); h.s.destroy(); h.g.destroy(); this.heals.splice(i, 1); }
       }
     }
     this.glow.setPosition(this.px, this.py);
@@ -423,7 +545,7 @@ export class GameScene extends Phaser.Scene {
       p.bob += dt * 4; p.s.y += Math.sin(p.bob) * 0.15;
       const d = Math.hypot(p.s.x - this.px, p.s.y - this.py);
       if (d < 70) { const f = (1 - d / 70) * 260 * dt; p.s.x += ((this.px - p.s.x) / (d || 1)) * f; p.s.y += ((this.py - p.s.y) / (d || 1)) * f; }
-      if (d < 26) { this.collectPeso(p.value); p.s.destroy(); this.pesos.splice(i, 1); }
+      if (d < 26) { this.collectPeso(p.value); audio.play('coin'); p.s.destroy(); this.pesos.splice(i, 1); }
     }
   }
 
@@ -437,7 +559,8 @@ export class GameScene extends Phaser.Scene {
     const mm = Math.floor(this.time_s / 60), ss = Math.floor(this.time_s % 60).toString().padStart(2, '0');
     this.hud.txt.setText(`HP ${Math.ceil(this.hp)}/${this.maxHp}   ${mm}:${ss}\nP${this.pesosTotal}  next buff ${this.pesoProgress}/${this.pesoThreshold}   kills ${this.kills}`);
     this.hud.txt.setY(36).setFontSize(14).setLineSpacing(2);
-    this.hud.weap.setText(Object.values(this.weapons).map((w) => `${WEAPON_NAMES[w.id]} Lv${w.lvl}`).join('  |  ')).setY(H - 56);
+    const wl = Object.values(this.weapons).map((w) => `${WEAPON_NAMES[w.id]} Lv${w.lvl}`); this.hud.weap.setText(wl.slice(0, 3).join('  |  ') + (wl.length > 3 ? '\n' + wl.slice(3).join('  |  ') : '')).setY(H - (wl.length > 3 ? 70 : 56));
+    this.muteTxt.setText(audio.muted ? '[M] sound off  [P] pause' : '[M] sound on  [P] pause');
     this.hud.dash.setText(this.dashCd > 0 ? `DASH ${this.dashCd.toFixed(1)}s` : 'DASH [SPACE]').setColor(this.dashCd > 0 ? '#888' : '#9fd3ff');
     const s = this.stickGfx; s.clear();
     if (this.stick.active) {

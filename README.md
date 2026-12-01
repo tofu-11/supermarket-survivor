@@ -6,7 +6,7 @@ Brotato-style 2D pixel top-down survivor, set in a supermarket. You are the nigh
 - Live: https://tofu-11.github.io/supermarket-survivor/
 - Run locally: `npm i && npm run dev`. Build for Pages: `npm run build` (outputs to `docs/`, Pages serves main:/docs).
 - Profiles (gender, uniform color, hat) are static seeds plus browser localStorage for now (`src/profiles.ts`). MS SQL Server integration comes later and will replace that module.
-- Test shortcuts: `?start=6` starts at minute 6, `?buffs=2` queues buff choices, `?heal=1` spawns a health pickup early.
+- Test shortcuts: `?start=6` (start at minute 6), `?buffs=2` (queue buff choices), `?heal=1` (early health pickup), `?give=grenade,molotov` (start with weapons: baton, shotgun, knives, sword, grenade, molotov, pan).
 
 ## Mechanics
-Auto-fire at nearest enemy, WASD/arrows to move, SPACE dash. Enemy tiers I-V with time-based spawn weights; peso pickups (tiers 1/5/10/20) scattered around; buff choice every 10, 15, 20... pesos (new weapon or upgrade), lasting the run only.
+Auto-fire at nearest enemy, WASD/arrows to move, SPACE dash, P or Esc to pause, M to mute. 8 weapons (pistol, baton, shotgun, knives, sword, grenades, molotovs, frying pans), buffs per weapon. Procedural WebAudio sound and music, no audio files.
